@@ -17,6 +17,9 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 from bpy_extras.object_utils import world_to_camera_view
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cycles_presets  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 ASSETS = HERE / "assets"
@@ -847,14 +850,14 @@ def apply_plate(plate, world_bg, lights, set_objs, scene):
         view.look = "AgX - Punchy"
 
 
-def configure_cycles(scene, samples, res):
+def configure_cycles(scene, settings, res):
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.samples = samples
+    scene.cycles.samples = settings["samples"]
     scene.cycles.use_adaptive_sampling = True
-    scene.cycles.adaptive_threshold = 0.04 if samples < 64 else 0.02
-    scene.cycles.use_denoising = True
-    scene.cycles.denoiser = "OPENIMAGEDENOISE"
+    scene.cycles.adaptive_threshold = settings["adaptive_threshold"]
+    scene.cycles.use_denoising = settings["use_denoising"]
+    scene.cycles.denoiser = settings["denoiser"]
     scene.cycles.max_bounces = 8
     scene.cycles.transparent_max_bounces = 8
     scene.cycles.transmission_bounces = 10
@@ -868,7 +871,6 @@ def configure_cycles(scene, samples, res):
     scene.render.image_settings.compression = 15
     scene.render.film_transparent = False
     scene.view_settings.view_transform = "AgX"
-    scene.cycles.samples = samples
     prefs = bpy.context.preferences.addons.get("cycles")
     if prefs:
         prefs.preferences.compute_device_type = "NONE"
@@ -911,7 +913,7 @@ def parse_args():
     argv = argv[argv.index("--") + 1 :] if "--" in argv else []
     p = argparse.ArgumentParser()
     p.add_argument("--plate", default="white", choices=["white", "cobalt", "dark", "all"])
-    p.add_argument("--samples", type=int, default=48)
+    cycles_presets.add_preset_args(p)
     p.add_argument("--res", nargs=2, type=int, default=[430, 932])
     p.add_argument("--inspect", action="store_true")
     p.add_argument("--save-blend", action="store_true", default=True)
@@ -982,7 +984,8 @@ def main():
     cam = setup_camera(scene, cam_col)
     world_bg = setup_world(scene)
     lights = setup_lights(light_col)
-    configure_cycles(scene, args.samples, tuple(args.res))
+    cycles = cycles_presets.resolve_cycles_settings(args.preset, args.samples)
+    configure_cycles(scene, cycles, tuple(args.res))
 
     if args.duck_only:
         for obj in set_col.objects:
@@ -996,7 +999,7 @@ def main():
         print("saved", blend)
 
     plates = ["white", "cobalt", "dark"] if args.plate == "all" else [args.plate]
-    if args.inspect and args.samples <= 4:
+    if args.inspect and cycles["samples"] <= 4:
         print("inspect-only, skip render")
         return
 
@@ -1004,7 +1007,7 @@ def main():
         apply_plate(plate, world_bg, lights, set_objs, scene)
         png = OUT / f"frame-{plate}.png"
         scene.render.filepath = str(png)
-        print("RENDER", plate, args.res, "samples", args.samples)
+        print("RENDER", plate, args.res, "preset", args.preset, "samples", cycles["samples"])
         bpy.ops.render.render(write_still=True)
         print("wrote", png)
         export_jpeg(png, PUBLIC / f"frame-{plate}.jpg")
